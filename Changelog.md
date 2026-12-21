@@ -2,6 +2,14 @@
 
 All notable changes to the "My Asset" project will be documented in this file.
 
+## [Beta 2.5.5]
+## Fixed / Improved
+- **Yahoo Finance as Primary Price Source:** Live prices for Bursa Malaysia (`.KL`), SGX (`.SI`) and US stocks now come from Yahoo Finance, fetched in parallel. A full refresh takes under a second instead of waiting 60 seconds between Twelve Data batches.
+- **Own Yahoo Relay:** Replaced `corsproxy.io` (which now requires a paid API key and was rejecting every request) with a free, Yahoo-only Supabase Edge Function (`supabase/functions/yahoo`) with a 60-second browser cache.
+- **Twelve Data as US-Only Backup:** Twelve Data is now only used for up to 8 US symbols Yahoo could not price, keeping within the free plan's 8-credits-per-minute limit with no waiting.
+- **SGX Support:** Added `SGX` to the exchange list; SGX tickers are looked up as `<code>.SI`. US class shares (e.g. `BRK.B`) are mapped to Yahoo's `BRK-B` form.
+- **Fewer Lookups:** Tickers with no exchange set are searched for a Bursa listing once per session instead of on every refresh.
+
 ## [Beta 2.5.4]
 ## Fixed / Improved
 - **Twelve Data Rate-Limit Resilience:** Requests are now split into plan-sized chunks (default 8 symbols) with a spacing delay between chunks, so a single refresh no longer exceeds the per-minute API credit cap on its own.

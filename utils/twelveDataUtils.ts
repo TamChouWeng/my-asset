@@ -43,7 +43,9 @@ const KLSE_TICKER_MAP: Record<string, string> = {
     'MYEG': '0138.KL',
 };
 
-const searchCache = new Map<string, string>();
+// ponytail: also caches "no Bursa match" (null) so US tickers with no exchange set are searched
+// once per session, not on every refresh. Setting the exchange on a record skips the search entirely.
+const searchCache = new Map<string, string | null>();
 
 const searchYahooSymbol = async (query: string): Promise<string | null> => {
     if (searchCache.has(query)) return searchCache.get(query)!;
@@ -55,10 +57,8 @@ const searchYahooSymbol = async (query: string): Promise<string | null> => {
             const data = await res.json();
             if (data.quotes && Array.isArray(data.quotes)) {
                 const match = data.quotes.find((q: any) => q.exchange === 'KLS' || (q.symbol && q.symbol.endsWith('.KL')));
-                if (match?.symbol) {
-                    searchCache.set(query, match.symbol);
-                    return match.symbol;
-                }
+                searchCache.set(query, match?.symbol ?? null);
+                if (match?.symbol) return match.symbol;
             }
         }
     } catch (e) {
