@@ -305,6 +305,7 @@ const TransactionForm: React.FC<TransactionFormProps> = ({ isOpen, onClose, onSa
                       <option value="NYSE" />
                       <option value="AMEX" />
                       <option value="XKLS" />
+                      <option value="SGX" />
                     </datalist>
                   </div>
                 </div>
