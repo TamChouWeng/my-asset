@@ -3,7 +3,7 @@ export interface PriceLookup {
     exchange?: string;
 }
 
-import { fetchLiveStockPrice } from './yahooFinanceUtils';
+import { fetchLiveStockPrice, yahooProxy } from './yahooFinanceUtils';
 
 // ponytail: static mapping for popular Bursa Malaysia tickers to Yahoo 4-digit codes (.KL)
 const KLSE_TICKER_MAP: Record<string, string> = {
@@ -49,7 +49,7 @@ const searchYahooSymbol = async (query: string): Promise<string | null> => {
     if (searchCache.has(query)) return searchCache.get(query)!;
     try {
         const yahooSearchUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(query)}`;
-        const proxyUrl = `https://corsproxy.io/?url=${encodeURIComponent(yahooSearchUrl)}`;
+        const proxyUrl = yahooProxy(yahooSearchUrl);
         const res = await fetch(proxyUrl);
         if (res.ok) {
             const data = await res.json();
@@ -67,8 +67,16 @@ const searchYahooSymbol = async (query: string): Promise<string | null> => {
     return null;
 };
 
-const resolveYahooTicker = async (rawTicker: string): Promise<string> => {
+const US_EXCHANGES = new Set(['NASDAQ', 'NYSE', 'AMEX']);
+const SG_EXCHANGES = new Set(['SGX', 'XSES']);
+
+const resolveYahooTicker = async (rawTicker: string, exchange?: string): Promise<string> => {
     const clean = rawTicker.trim().toUpperCase();
+    const ex = exchange?.trim().toUpperCase();
+    // ponytail: '.' -> '-' covers class shares (BRK.B -> BRK-B), Yahoo's only US symbol quirk we hit
+    if (ex && US_EXCHANGES.has(ex)) return clean.replace('.', '-');
+    if (clean.endsWith('.SI')) return clean;
+    if (ex && SG_EXCHANGES.has(ex)) return `${clean}.SI`;
     if (KLSE_TICKER_MAP[clean]) {
         return KLSE_TICKER_MAP[clean];
     }
@@ -89,20 +97,11 @@ const resolveYahooTicker = async (rawTicker: string): Promise<string> => {
 // usage) rather than caching it, since Vite already inlines import.meta.env at build time.
 const getApiKey = () => (import.meta as any).env?.VITE_TWELVEDATA_API_KEY;
 
-// ponytail: matches the Twelve Data "Basic 8" plan's 8-credit/minute cap (1 symbol = 1 credit).
-// Bump CHUNK_SIZE toward your plan's per-minute credit limit if you upgrade.
-const TWELVE_DATA_CHUNK_SIZE = 8;
-const TWELVE_DATA_CHUNK_DELAY_MS = 60_000;
+// ponytail: Twelve Data free "Basic 8" plan = 8 credits/minute (1 symbol = 1 credit) and US-only,
+// so it's just a backup for at most 8 US symbols Yahoo missed - no chunk loop, no 60s waits.
+const TWELVE_DATA_MAX_SYMBOLS = 8;
 
-const chunk = <T,>(arr: T[], size: number): T[][] => {
-    const chunks: T[][] = [];
-    for (let i = 0; i < arr.length; i += size) chunks.push(arr.slice(i, i + size));
-    return chunks;
-};
-
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-
-// Fetches one batched /price request (up to TWELVE_DATA_CHUNK_SIZE symbols) and writes
+// Fetches one batched /price request (up to TWELVE_DATA_MAX_SYMBOLS symbols) and writes
 // resolved prices into `result`. Never throws; failures just leave those tickers unresolved.
 const fetchTwelveDataChunk = async (symbols: PriceLookup[], apiKey: string, result: Record<string, number>) => {
     const symbolParams = symbols.map(s => (s.exchange ? `${s.ticker}:${s.exchange}` : s.ticker));
@@ -134,38 +133,26 @@ const fetchTwelveDataChunk = async (symbols: PriceLookup[], apiKey: string, resu
 };
 
 /**
- * Fetches current market prices from Twelve Data for the given tickers.
+ * Fetches current market prices: Yahoo Finance for every symbol (MY .KL, SG .SI, US) in parallel,
+ * then Twelve Data as a backup for US symbols Yahoo missed.
  * Returns a map keyed by ticker (not by "ticker:exchange"). Missing/failed
  * symbols are simply absent from the result rather than throwing.
- * Automatically falls back to Yahoo Finance for missing symbols.
  */
 export const fetchLivePrices = async (symbols: PriceLookup[]): Promise<Record<string, number>> => {
-    const apiKey = getApiKey();
     const result: Record<string, number> = {};
+    const isNonUs: Record<string, boolean> = {};
 
-    if (symbols.length === 0) return result;
+    await Promise.all(symbols.map(async (s) => {
+        const yahooTicker = await resolveYahooTicker(s.ticker, s.exchange);
+        isNonUs[s.ticker] = /\.(KL|SI)$/.test(yahooTicker);
+        const price = await fetchLiveStockPrice(yahooTicker);
+        if (price !== null && !isNaN(price)) result[s.ticker] = price;
+    }));
 
-    if (apiKey) {
-        // Split into plan-sized chunks so one refresh doesn't itself exceed the per-minute credit cap.
-        const chunks = chunk(symbols, TWELVE_DATA_CHUNK_SIZE);
-        for (let i = 0; i < chunks.length; i++) {
-            await fetchTwelveDataChunk(chunks[i], apiKey, result);
-            if (i < chunks.length - 1) await sleep(TWELVE_DATA_CHUNK_DELAY_MS);
-        }
-    } else {
-        console.warn('VITE_TWELVEDATA_API_KEY is not set; Twelve Data skipped.');
-    }
-
-    // Fallback to Yahoo Finance for missing tickers
-    const missingTickers = symbols.filter(s => result[s.ticker] === undefined);
-    if (missingTickers.length > 0) {
-        await Promise.all(missingTickers.map(async (s) => {
-            const targetYahooTicker = await resolveYahooTicker(s.ticker);
-            const price = await fetchLiveStockPrice(targetYahooTicker);
-            if (price !== null && !isNaN(price)) {
-                result[s.ticker] = price;
-            }
-        }));
+    const apiKey = getApiKey();
+    const missingUs = symbols.filter(s => result[s.ticker] === undefined && !isNonUs[s.ticker]);
+    if (apiKey && missingUs.length > 0) {
+        await fetchTwelveDataChunk(missingUs.slice(0, TWELVE_DATA_MAX_SYMBOLS), apiKey, result);
     }
 
     return result;

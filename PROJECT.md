@@ -16,8 +16,9 @@ My Asset is a robust, cloud-native personal finance dashboard built to track, vi
 - `components/views/DashboardView.tsx`: Main dashboard UI.
 - `components/views/InvestmentView.tsx`: Investment analysis UI with holdings aggregation and live price refresh.
 - `components/PieChartComponent.tsx`: Asset allocation visualization.
-- `utils/twelveDataUtils.ts`: Primary live market price fetcher (Twelve Data), chunked to respect per-minute API credit limits with graceful 429 handling, plus Yahoo Finance fallback and dynamic KLSE ticker resolution.
-- `utils/yahooFinanceUtils.ts`: Single stock price fetcher via proxy.
+- `utils/twelveDataUtils.ts`: Live market price fetcher: Yahoo Finance for all symbols in parallel (MY `.KL`, SG `.SI`, US), dynamic KLSE ticker resolution, and Twelve Data as a backup for up to 8 US symbols Yahoo missed.
+- `utils/yahooFinanceUtils.ts`: Single stock price fetcher via our Yahoo relay.
+- `supabase/functions/yahoo/index.ts`: Supabase Edge Function that relays Yahoo Finance requests (Yahoo-only, 60s browser cache). Deploy: `supabase functions deploy yahoo --no-verify-jwt`.
 - `utils/assetUtils.ts`: Core logic for asset aggregation and valuation.
 - `types.ts`: TypeScript definitions for `AssetRecord`, `AssetType`, etc.
 
@@ -45,7 +46,7 @@ My Asset is a robust, cloud-native personal finance dashboard built to track, vi
   - Net Active Holdings calculation (Active minus Sold records, excluding zero-unit holdings).
   - Table Column Sorting (Ticker, Qty, and Unrealized P/L toggles).
   - Search bar and pagination controls (10, 20, 50, 100 / page).
-  - Real-time stock & ETF price refresh (Twelve Data + Yahoo Finance fallback + KLSE lookup), with a one-time refresh on view load, manual refresh button, 60-second auto-refresh cooldown, and duplicate-request/rate-limit protection.
+  - Real-time stock & ETF price refresh (Yahoo Finance via Supabase relay + Twelve Data US backup + KLSE lookup), with a one-time refresh on view load, manual refresh button, 60-second auto-refresh cooldown, and duplicate-request/rate-limit protection.
 - **Property Analysis:**
   - Cash Flow Analysis (Rental Income vs Expenses/Installments).
   - Inflow (Rent/Sold) vs Outflow (Pay/Maintenance/Renovation).
